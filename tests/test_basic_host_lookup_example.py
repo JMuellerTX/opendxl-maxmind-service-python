@@ -98,3 +98,48 @@ class BasicHostLookupExample(unittest.TestCase):
                 db.close()
                 self.assertIsNone(db._update_thread)
 
+    def test_resolve_ip_ipv4_ipv6_and_invalid(self):
+        import socket
+        from mock import MagicMock
+        from dxlmaxmindservice.requesthandlers import (
+            MaxMindHostLookupRequestCallback,
+        )
+
+        self.assertEqual(
+            "127.0.0.1",
+            MaxMindHostLookupRequestCallback._resolve_ip("127.0.0.1"))
+        self.assertEqual(
+            "::1",
+            MaxMindHostLookupRequestCallback._resolve_ip("::1"))
+        self.assertEqual(
+            "2001:db8::1",
+            MaxMindHostLookupRequestCallback._resolve_ip("[2001:db8::1]"))
+
+        with patch(
+            "dxlmaxmindservice.requesthandlers.socket.getaddrinfo",
+            return_value=[(socket.AF_INET6, socket.SOCK_STREAM, 0, "",
+                           ("2001:db8::2", 0, 0, 0))],
+        ) as mock_gai:
+            self.assertEqual(
+                "2001:db8::2",
+                MaxMindHostLookupRequestCallback._resolve_ip("ipv6.example"))
+            mock_gai.assert_called_once_with("ipv6.example", None)
+
+        for bad in ("", "   ", None, 123):
+            with self.assertRaises(ValueError):
+                MaxMindHostLookupRequestCallback._resolve_ip(bad)
+
+        # Ensure empty GeoIP result returns {} JSON payload
+        from dxlclient.message import Request, Response
+        from dxlbootstrap.util import MessageUtils
+
+        app = MagicMock()
+        app.database.lookup_ip.return_value = None
+        cb = MaxMindHostLookupRequestCallback(app)
+        req = Request("/opendxl-maxmind/service/geolocation/host_lookup")
+        MessageUtils.dict_to_json_payload(req, {"host": "::1"})
+        cb.on_request(req)
+        res = app.client.send_response.call_args[0][0]
+        self.assertEqual(Response.MESSAGE_TYPE_RESPONSE, res.message_type)
+        self.assertEqual({}, MessageUtils.json_payload_to_dict(res))
+

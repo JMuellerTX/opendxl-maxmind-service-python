@@ -1,4 +1,5 @@
 from __future__ import absolute_import
+import ipaddress
 import logging
 import socket
 
@@ -28,6 +29,28 @@ class MaxMindHostLookupRequestCallback(RequestCallback):
         super(MaxMindHostLookupRequestCallback, self).__init__()
         self._app = app
 
+    @staticmethod
+    def _resolve_ip(target):
+        """
+        Resolves a hostname, IPv4 literal, or IPv6 literal (optionally
+        bracketed) to an IP address string.
+        """
+        if not isinstance(target, str):
+            raise ValueError("Host parameter must be a string")
+        host = target.strip()
+        if not host:
+            raise ValueError("Host parameter must not be empty")
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+        try:
+            return str(ipaddress.ip_address(host))
+        except ValueError:
+            pass
+        addr_info = socket.getaddrinfo(host, None)
+        if not addr_info:
+            raise socket.gaierror("Unable to resolve host: '{0}'".format(target))
+        return addr_info[0][4][0]
+
     def on_request(self, request):
         """
         Invoked when a request message is received.
@@ -51,7 +74,7 @@ class MaxMindHostLookupRequestCallback(RequestCallback):
 
             target = params[self._PARAM_HOST]
 
-            ipaddr = socket.gethostbyname(target)
+            ipaddr = self._resolve_ip(target)
 
             logger.debug("IP to be located: %s", ipaddr)
             # Lookup the IP/host
